@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Gallery ảnh điều khiển bằng cử chỉ tay - Hand Gesture Recognition với MediaPipe Hands. Điều khiển bằng webcam, không cần backend." />
+  <title>GestureGallery – Điều khiển bằng cử chỉ tay</title>
+
+  <!-- Preconnect for fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="css/style.css" />
+
+  <!-- MediaPipe Hands CDN (pinned stable version) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+
+  <!-- Canvas Confetti -->
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js"></script>
+</head>
+
+<body>
+<div class="app-container">
+
+  <!-- ===================== HEADER ===================== -->
+  <header class="app-header" role="banner">
+    <div class="header-logo">
+      <div class="logo-icon" aria-hidden="true">🖐</div>
+      <div>
+        <div class="logo-text">GestureGallery</div>
+        <div class="logo-sub">Hand-controlled · Powered by MediaPipe</div>
+      </div>
+    </div>
+
+    <div class="header-controls">
+      <!-- Camera toggle -->
+      <button
+        id="camera-toggle-btn"
+        class="btn active"
+        title="Bật/tắt camera (C)"
+        aria-label="Bật tắt camera"
+      >
+        <span class="btn-icon">📷</span>
+        <span>Camera On</span>
+      </button>
+
+      <!-- Upload -->
+      <button
+        class="btn"
+        onclick="document.getElementById('upload-input').click()"
+        title="Upload ảnh của bạn"
+        aria-label="Upload ảnh"
+        id="upload-btn"
+      >
+        <span class="btn-icon">📁</span>
+        <span>Upload</span>
+      </button>
+      <input
+        type="file"
+        id="upload-input"
+        accept="image/*"
+        multiple
+        aria-label="Chọn ảnh để upload"
+      />
+
+      <!-- Gesture guide toggle -->
+      <button
+        class="btn"
+        id="guide-toggle-btn"
+        onclick="toggleGuide()"
+        title="Hướng dẫn cử chỉ"
+        aria-label="Hướng dẫn cử chỉ"
+      >
+        <span class="btn-icon">❓</span>
+        <span>Hướng dẫn</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ===================== MAIN GALLERY ===================== -->
+  <!-- Loading overlay -->
+  <div id="loading-overlay" style="
+    position:fixed;inset:0;z-index:99998;
+    background:rgba(7,7,15,0.92);
+    display:flex;flex-direction:column;
+    align-items:center;justify-content:center;
+    gap:20px;
+    backdrop-filter:blur(10px);
+    transition:opacity 0.6s ease;
+  ">
+    <div style="font-size:56px;animation:heartPulse 1s ease infinite alternate">🖐</div>
+    <div style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700;color:#f0f0ff">GestureGallery</div>
+    <div style="display:flex;align-items:center;gap:12px;">
+      <div id="loading-spinner" style="
+        width:32px;height:32px;
+        border:3px solid rgba(124,92,255,0.2);
+        border-top-color:#7c5cff;
+        border-radius:50%;
+        animation:spin 0.8s linear infinite;
+      "></div>
+      <div id="loading-text" style="font-size:14px;color:rgba(240,240,255,0.6)">Đang tải MediaPipe Hands...</div>
+    </div>
+    <div style="font-size:12px;color:rgba(240,240,255,0.3);text-align:center;max-width:300px">Lần đầu tải model có thể mất 5-15 giây</div>
+    <style>@keyframes spin{to{transform:rotate(360deg)}}</style>
+  </div>
+
+  <main id="gallery-container" role="main" aria-label="Gallery ảnh">
+
+    <!-- Navigation arrows -->
+    <button
+      class="nav-arrow nav-prev"
+      onclick="navigate('prev'); showGestureLabel('swipeLeft')"
+      title="Ảnh trước (←)"
+      aria-label="Ảnh trước"
+      id="btn-prev"
+    >‹</button>
+
+    <!-- Main gallery frame -->
+    <div style="display:flex; flex-direction:column; align-items:center; gap:10px; width:100%; max-width:900px;">
+      <div class="gallery-frame" id="gallery-frame">
+        <img
+          id="main-image"
+          src="assets/images/gallery_01.png"
+          alt="Neon Waves"
+          draggable="false"
+        />
+
+        <!-- Info overlay -->
+        <div class="gallery-info" aria-hidden="true">
+          <span id="image-title">Neon Waves</span>
+          <span id="image-counter">1 / 8</span>
+        </div>
+
+        <!-- Selected badge -->
+        <div id="selected-badge" role="status" aria-live="polite">
+          <span>✓</span> Đã chọn
+        </div>
+
+        <!-- Progress bar for slideshow -->
+        <div class="progress-bar-container" aria-hidden="true">
+          <div id="progress-bar"></div>
+        </div>
+      </div>
+
+      <!-- Dots navigation -->
+      <div class="gallery-dots">
+        <div id="dots-container" role="tablist" aria-label="Chọn ảnh"></div>
+      </div>
+    </div>
+
+    <button
+      class="nav-arrow nav-next"
+      onclick="navigate('next'); showGestureLabel('swipeRight')"
+      title="Ảnh tiếp theo (→)"
+      aria-label="Ảnh tiếp theo"
+      id="btn-next"
+    >›</button>
+
+  </main>
+
+  <!-- ===================== FOOTER CONTROLS ===================== -->
+  <footer class="gallery-footer" role="contentinfo">
+    <button
+      id="slideshow-btn"
+      class="btn"
+      onclick="toggleSlideshow()"
+      title="Bật/tắt slideshow (Space)"
+      aria-label="Bật tắt slideshow"
+    >
+      <span class="icon">▶</span>
+    </button>
+
+    <button
+      class="btn"
+      onclick="navigate('prev')"
+      title="Ảnh trước (←)"
+      id="footer-prev-btn"
+    >
+      <span>←</span> Trước
+    </button>
+
+    <button
+      class="btn btn-primary"
+      onclick="toggleGrid()"
+      title="Xem lưới (G)"
+      id="grid-toggle-btn"
+    >
+      <span class="btn-icon">⊞</span>
+      <span>Xem lưới</span>
+    </button>
+
+    <button
+      class="btn"
+      onclick="navigate('next')"
+      title="Ảnh tiếp theo (→)"
+      id="footer-next-btn"
+    >
+      Tiếp <span>→</span>
+    </button>
+
+    <button
+      class="btn"
+      onclick="resetZoom()"
+      title="Reset zoom (0)"
+      id="reset-zoom-btn"
+    >
+      <span class="btn-icon">🔍</span>
+      <span>Reset Zoom</span>
+    </button>
+  </footer>
+
+  <!-- ===================== GRID VIEW ===================== -->
+  <div id="grid-view" role="dialog" aria-label="Xem lưới ảnh" aria-modal="true">
+    <div class="grid-header">
+      <h2 class="grid-title">📸 Tất cả ảnh</h2>
+      <button
+        class="btn"
+        onclick="hideGrid()"
+        id="close-grid-btn"
+        aria-label="Đóng xem lưới"
+      >
+        ✕ Đóng
+      </button>
+    </div>
+    <div id="grid-container" role="list" aria-label="Danh sách ảnh"></div>
+  </div>
+
+  <!-- ===================== CAMERA WIDGET ===================== -->
+  <div
+    id="camera-container"
+    role="complementary"
+    aria-label="Camera nhận diện cử chỉ"
+  >
+    <div class="camera-header">
+      <span class="camera-label">LIVE</span>
+      <button
+        class="camera-minimize-btn"
+        onclick="minimizeCamera()"
+        aria-label="Thu nhỏ camera"
+        id="camera-min-btn"
+        title="Thu nhỏ camera"
+      >−</button>
+      <div class="camera-status on" id="camera-status-dot" aria-hidden="true"></div>
+    </div>
+
+    <div class="camera-video-wrap">
+      <video
+        id="camera-video"
+        playsinline
+        muted
+        autoplay
+        aria-label="Luồng video camera"
+      ></video>
+      <canvas
+        id="landmark-canvas"
+        aria-hidden="true"
+      ></canvas>
+    </div>
+
+    <div class="camera-footer-info" id="fps-counter" aria-live="polite">
+      MediaPipe Hands · 18 FPS
+    </div>
+    <div id="camera-error" role="alert"></div>
+  </div>
+
+  <!-- ===================== GESTURE GUIDE ===================== -->
+  <aside
+    class="gesture-guide"
+    id="gesture-guide"
+    role="complementary"
+    aria-label="Hướng dẫn cử chỉ"
+  >
+    <div class="guide-header" onclick="toggleGuide()" role="button" tabindex="0" aria-label="Đóng hướng dẫn">
+      <span class="guide-title">Cử chỉ</span>
+      <span class="guide-toggle" id="guide-arrow">◂</span>
+    </div>
+
+    <div id="guide-content">
+      <div class="guide-section">
+        <div class="guide-section-title">Gallery</div>
+        <div class="guide-item">
+          <span class="guide-emoji">👋→</span>
+          <span class="guide-desc">Vẫy phải = Tiếp</span>
+        </div>
+        <div class="guide-item">
+          <span class="guide-emoji">←👋</span>
+          <span class="guide-desc">Vẫy trái = Trước</span>
+        </div>
+        <div class="guide-item">
+          <span class="guide-emoji">✊</span>
+          <span class="guide-desc">Nắm = Dừng/Play</span>
+        </div>
+        <div class="guide-item">
+          <span class="guide-emoji">🖐</span>
+          <span class="guide-desc">Xòe = Lưới ảnh</span>
+        </div>
+        <div class="guide-item">
+          <span class="guide-emoji">🤏</span>
+          <span class="guide-desc">Pinch = Zoom</span>
+        </div>
+      </div>
+
+      <div class="guide-section">
+        <div class="guide-section-title">Biểu cảm</div>
+        <div class="guide-item">
+          <span class="guide-emoji">🫶</span>
+          <span class="guide-desc">Tim 2 tay</span>
+        </div>
+        <div class="guide-item">
+          <span class="guide-emoji">🤏❤</span>
+          <span class="guide-desc">Finger heart</span>
+        </div>
+        <div class="guide-item">
+          <span class="guide-emoji">👍</span>
+          <span class="guide-desc">Thumbs up</span>
+        </div>
+        <div class="guide-item">
+          <span class="guide-emoji">✌</span>
+          <span class="guide-desc">Peace = Confetti</span>
+        </div>
+        <div class="guide-item">
+          <span class="guide-emoji">👌</span>
+          <span class="guide-desc">OK = Chọn ảnh</span>
+        </div>
+      </div>
+
+      <div class="guide-section">
+        <div class="guide-section-title">Phím tắt</div>
+        <div class="guide-item">
+          <span class="guide-emoji">⌨</span>
+          <span class="guide-desc">← → Space G</span>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ===================== GESTURE LABEL ===================== -->
+  <div
+    id="gesture-label"
+    class="hidden"
+    role="status"
+    aria-live="polite"
+    aria-atomic="true"
+  ></div>
+
+  <!-- ===================== EFFECTS LAYER ===================== -->
+  <div id="effects-layer" aria-hidden="true"></div>
+
+  <!-- ===================== DROP ZONE ===================== -->
+  <div id="drop-zone-overlay" aria-hidden="true">
+    <div class="drop-zone-text">📸 Thả ảnh vào đây để thêm vào Gallery</div>
+  </div>
+
+  <!-- ===================== KEYBOARD HINTS ===================== -->
+  <div class="keyboard-hint" aria-hidden="true">
+    <span><kbd class="kbd">←</kbd> <kbd class="kbd">→</kbd> Chuyển ảnh</span>
+    <span><kbd class="kbd">Space</kbd> Slideshow</span>
+    <span><kbd class="kbd">G</kbd> Lưới ảnh</span>
+    <span><kbd class="kbd">+ / −</kbd> Zoom</span>
+    <span><kbd class="kbd">0</kbd> Reset zoom</span>
+  </div>
+
+</div><!-- /.app-container -->
+
+<!-- ===================== SCRIPTS ===================== -->
+<script src="js/landmarks.js"></script>
+<script src="js/gestures.js"></script>
+<script src="js/gallery.js"></script>
+<script src="js/effects.js"></script>
+<script src="js/app.js"></script>
+
+<script>
+  // === EXTRA UI HELPERS ===
+
+  let guideCollapsed = false;
+
+  function toggleGuide() {
+    const guide = document.getElementById('gesture-guide');
+    const content = document.getElementById('guide-content');
+    const arrow = document.getElementById('guide-arrow');
+    guideCollapsed = !guideCollapsed;
+    guide.classList.toggle('collapsed', guideCollapsed);
+    content.style.display = guideCollapsed ? 'none' : '';
+    arrow.textContent = guideCollapsed ? '▸' : '◂';
+  }
+
+  let cameraMinimized = false;
+
+  function minimizeCamera() {
+    const cam = document.getElementById('camera-container');
+    const btn = document.getElementById('camera-min-btn');
+    cameraMinimized = !cameraMinimized;
+    cam.classList.toggle('minimized', cameraMinimized);
+    btn.textContent = cameraMinimized ? '+' : '−';
+    if (cameraMinimized) {
+      cam.title = 'Mở rộng camera';
+      cam.onclick = () => {
+        if (cameraMinimized) minimizeCamera();
+      };
+    } else {
+      cam.onclick = null;
+    }
+  }
+
+  // FPS counter update
+  let frameCount = 0;
+  let lastFPSTime = performance.now();
+
+  function updateFPSCounter() {
+    frameCount++;
+    const now = performance.now();
+    if (now - lastFPSTime >= 2000) {
+      const fps = Math.round((frameCount / ((now - lastFPSTime) / 1000)));
+      const el = document.getElementById('fps-counter');
+      if (el) el.textContent = `MediaPipe Hands · ${fps} FPS`;
+      frameCount = 0;
+      lastFPSTime = now;
+    }
+  }
+
+  // Hook into the results callback to count FPS
+  const _origOnHandsResults = window.onHandsResults;
+
+  // Override to count FPS after model inits
+  const origInitMediaPipe = window.initMediaPipe;
+
+  // Keyboard shortcut for guide
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'h' || e.key === 'H') toggleGuide();
+    if (e.key === 'c' || e.key === 'C') document.getElementById('camera-toggle-btn').click();
+    if (e.key === 'm' || e.key === 'M') minimizeCamera();
+  });
+
+  // Camera status dot sync
+  const origStartCamera = window.startCamera;
+  const origStopCamera = window.stopCamera;
+
+  function syncCameraStatus(on) {
+    const dot = document.getElementById('camera-status-dot');
+    if (dot) {
+      dot.classList.toggle('on', on);
+    }
+  }
+
+  // Observe isCameraActive changes (poll every second)
+  setInterval(() => {
+    syncCameraStatus(typeof isCameraActive !== 'undefined' ? isCameraActive : false);
+  }, 1000);
+</script>
+
+</body>
+</html>
